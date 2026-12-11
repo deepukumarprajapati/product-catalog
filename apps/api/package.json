@@ -1,0 +1,46 @@
+{
+  "name": "@atlas/api",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "nest start --watch",
+    "build": "nest build",
+    "start": "node dist/main.js",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma db push",
+    "seed": "tsx prisma/seed.ts",
+    "test": "tsx --test test/engines.test.ts test/access.test.ts"
+  },
+  "dependencies": {
+    "@atlas/calc-engine": "workspace:*",
+    "@atlas/detail-projection": "workspace:*",
+    "@atlas/form-engine": "workspace:*",
+    "@atlas/identity-engine": "workspace:*",
+    "@atlas/schema": "workspace:*",
+    "@atlas/shared": "workspace:*",
+    "@nestjs/common": "^11.1.6",
+    "@nestjs/core": "^11.1.6",
+    "@nestjs/platform-express": "^11.1.6",
+    "@node-rs/argon2": "^2.0.2",
+    "@prisma/client": "^6.16.2",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.2.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^2.0.2",
+    "pdfkit": "^0.17.2",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.10",
+    "@types/cookie-parser": "^1.4.9",
+    "@types/express": "^5.0.3",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.0.0",
+    "@types/node": "^24.5.2",
+    "@types/pdfkit": "^0.17.3",
+    "prisma": "^6.16.2",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.3"
+  }
+}

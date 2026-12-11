@@ -1,0 +1,17 @@
+{
+  "name": "@atlas/identity-engine",
+  "version": "0.1.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@atlas/schema": "workspace:*",
+    "@atlas/calc-engine": "workspace:*",
+    "@atlas/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
