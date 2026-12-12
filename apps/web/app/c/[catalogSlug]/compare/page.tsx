@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { CatalogShell } from "../../../catalog-shell";
 import { api } from "../../../api";
 
 export default function ComparePage() {
@@ -23,7 +22,7 @@ export default function ComparePage() {
   }, [params.catalogSlug]);
 
   return (
-    <CatalogShell catalogSlug={params.catalogSlug}>
+    <>
       <div className="panel">
         <h1>Compare</h1>
         {message ? <p className="muted">{message}</p> : null}
@@ -46,6 +45,6 @@ export default function ComparePage() {
           </table>
         ) : null}
       </div>
-    </CatalogShell>
+    </>
   );
 }

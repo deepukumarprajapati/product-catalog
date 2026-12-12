@@ -192,6 +192,45 @@ Compare accepts up to 4 product identifiers or IDs and returns a matrix of compa
 
 The public web application can use the same API. Optional catalog-facing aliases may be added later if URL stability for external consumers needs a dedicated public namespace. The first implementation keeps one resource model and filters by principal.
 
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/public/catalogs/{slug}` | Public / token / signed-in | Catalog metadata |
+| GET | `/public/catalogs/{slug}/products` | Public / token / signed-in | Published product list |
+| GET | `/public/catalogs/{slug}/products/{productSlug}` | Public / token / signed-in | Published product detail |
+| GET | `/public/catalogs/{slug}/id/{identifier}` | Public / token / signed-in | Resolve commercial name / order code / part number to a product |
+| POST | `/public/catalogs/{slug}/resolve` | Public / token / signed-in | Topology resolve: hydrate a node from a catalog ID and detect planned-config mismatch |
+
+### Topology resolve
+
+External topology / planning apps call this when a customer applies a catalog ID to a virtual node.
+
+Request:
+
+```json
+{
+  "identifier": "NLX20-4TX-EEC-HL",
+  "plannedValues": { "fe_ports": "08" },
+  "productId": "optional-if-family-already-known"
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `identifier` | yes | Commercial name, order code, or part number |
+| `plannedValues` | no | Configuration already planned on the node before the ID was applied |
+| `productId` | no | Pin resolve to a known family product when the app already selected one |
+
+Response statuses:
+
+| `status` | `alert` | App owner action |
+| --- | --- | --- |
+| `applied` | false | No meaningful planned config. Apply `applyValues` / `evaluation` onto the virtual node |
+| `matched` | false | Planned config already matches the ID. Safe to proceed |
+| `mismatched` | true | Planned config conflicts with the ID. Show UI alert using `message` and `mismatches[]` |
+| `unresolved` | true | ID not found or could not be exploded |
+
+`mismatches[]` entries include `path`, `label`, `planned`, and `fromIdentifier` so the owning app can highlight conflicting fields.
+
 ## Rate limits
 
 | Caller | Baseline |

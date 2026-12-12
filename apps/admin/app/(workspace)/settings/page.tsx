@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Shell } from "../shell";
-import { api } from "../api";
+import { api } from "../../api";
 
 export default function SettingsPage() {
   const [tenant, setTenant] = useState<{ name: string; slug: string } | null>(null);
@@ -11,7 +10,7 @@ export default function SettingsPage() {
     api<{ name: string; slug: string }>("/api/v1/tenant").then(setTenant).catch((err) => setMessage(err.message));
   }, []);
   return (
-    <Shell>
+    <>
       <h1>Settings</h1>
       {message ? <div className="error-banner">{message}</div> : null}
       <div className="panel">
@@ -30,6 +29,6 @@ export default function SettingsPage() {
           Save
         </button>
       </div>
-    </Shell>
+    </>
   );
 }

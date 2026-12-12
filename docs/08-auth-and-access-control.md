@@ -130,7 +130,15 @@ A public evaluation request can include public configuration inputs. The server 
 | authenticated | Signed-in tenant users and tokens with catalog read scope |
 | customer_group | Signed-in users in granted customer groups, staff, and tokens granted that catalog |
 
-A product published inside a catalog still follows catalog visibility.
+A product published inside a catalog still follows catalog visibility, and also its own `accessVisibility`:
+
+| Product accessVisibility | Read rule |
+| --- | --- |
+| public | Allowed for any caller who can read the catalog |
+| authenticated | Requires a signed-in user or API token; anonymous callers get not found |
+| customer_group | Requires customer catalog rights or staff |
+
+Anonymous callers need catalog visibility `public` **and** product accessVisibility `public`.
 
 ## Token-based access
 

@@ -1,6 +1,12 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { evaluateProduct, explodeAndEvaluate, resetValues, defaultValues } from "@atlas/form-engine";
+import {
+  comparePlannedToIdentifier,
+  evaluateProduct,
+  explodeAndEvaluate,
+  resetValues,
+  defaultValues,
+} from "@atlas/form-engine";
 import { normalizeIdentifier } from "@atlas/identity-engine";
 import type { SchemaDefinition } from "@atlas/schema";
 import type { Audience } from "@atlas/shared";
@@ -8,7 +14,7 @@ import { evaluateExpression, isTruthy } from "@atlas/calc-engine";
 import { PrismaService } from "./prisma.service";
 import { AuditService } from "./audit.service";
 import { CatalogService } from "./catalog.service";
-import type { Principal } from "./auth";
+import { canReadPublishedAccess, normalizeAccessVisibility, type Principal } from "./auth";
 import { conflict, forbidden, invalid, notFound, pageParams, slugify } from "./common";
 
 @Injectable()
@@ -140,6 +146,13 @@ export class ProductService {
           }
         : {}),
     };
+    if (!staff) {
+      if (principal.type === "anonymous") {
+        where.accessVisibility = "public";
+      } else if (!principal.permissions.has("catalog.read_customer") && !principal.permissions.has("product.update")) {
+        where.accessVisibility = { in: ["public", "authenticated"] };
+      }
+    }
     if (query.categorySlug) {
       const category = await this.prisma.category.findFirst({ where: { catalogId, slug: String(query.categorySlug) } });
       if (category) {
@@ -165,16 +178,18 @@ export class ProductService {
         include: { family: true },
       }),
     ]);
+    const visible = items.filter((item) => staff || canReadPublishedAccess(principal, catalog.visibility, item.accessVisibility));
     return {
       page,
       pageSize,
-      total,
-      items: items.map((item) => ({
+      total: staff ? total : visible.length,
+      items: visible.map((item) => ({
         id: item.id,
         name: item.name,
         slug: item.slug,
         status: item.status,
         recordKind: item.recordKind,
+        accessVisibility: item.accessVisibility,
         primaryIdentifier: item.primaryIdentifier,
         familyId: item.familyId,
         familyName: item.family.name,
@@ -247,7 +262,7 @@ export class ProductService {
     const staff = principal.permissions.has("product.read_draft") && principal.tenantId === product.tenantId;
     if (!staff && product.status !== "published") throw notFound();
     if (principal.tenantId && principal.tenantId !== product.tenantId && principal.type !== "anonymous") throw notFound();
-    if (product.catalog.visibility !== "public" && principal.type === "anonymous") throw notFound();
+    if (!staff && !canReadPublishedAccess(principal, product.catalog.visibility, product.accessVisibility)) throw notFound();
     const revisionId = preferDraft && staff ? product.draftRevisionId : product.publishedRevisionId ?? (staff ? product.draftRevisionId : null);
     if (!revisionId) throw notFound();
     const revision = await this.prisma.productRevision.findUnique({ where: { id: revisionId } });
@@ -265,11 +280,12 @@ export class ProductService {
       slug: string;
       status: string;
       recordKind: string;
+      accessVisibility: string;
       primaryIdentifier: string | null;
       catalogId: string;
       familyId: string;
       categoryId: string;
-      catalog: { slug: string; name: string; tenant: { name: string; slug: string; branding: unknown } };
+      catalog: { slug: string; name: string; visibility?: string; tenant: { name: string; slug: string; branding: unknown } };
       family: { name: string; slug: string; kind: string };
       mediaLinks: Array<{ role: string; media: { id: string; filename: string; altText: string; mimeType: string; visibility: string } | null; document: { id: string; title: string; description: string; versionLabel: string; visibility: string; mediaId: string } | null }>;
       relationsFrom: Array<{ relationType: string; condition: string | null; toProduct: { id: string; name: string; slug: string; primaryIdentifier: string | null; status: string } }>;
@@ -310,8 +326,14 @@ export class ProductService {
       slug: product.slug,
       status: product.status,
       recordKind: product.recordKind,
+      accessVisibility: product.accessVisibility,
       primaryIdentifier: evaluated.identifiers.commercial_name?.value || product.primaryIdentifier,
-      catalog: { id: product.catalogId, slug: product.catalog.slug, name: product.catalog.name },
+      catalog: {
+        id: product.catalogId,
+        slug: product.catalog.slug,
+        name: product.catalog.name,
+        visibility: product.catalog.visibility ?? "public",
+      },
       tenant: { name: product.catalog.tenant.name, slug: product.catalog.tenant.slug, branding: product.catalog.tenant.branding },
       family: { id: product.familyId, name: product.family.name, slug: product.family.slug, kind: product.family.kind },
       categoryId: product.categoryId,
@@ -340,7 +362,7 @@ export class ProductService {
   }
 
   async getBySlug(principal: Principal, catalogSlug: string, productSlug: string) {
-    const catalog = await this.catalogs.resolvePublicCatalog(catalogSlug);
+    const catalog = await this.catalogs.resolvePublicCatalog(catalogSlug, undefined, principal);
     const product = await this.prisma.product.findUnique({ where: { catalogId_slug: { catalogId: catalog.id, slug: productSlug } } });
     if (!product) throw notFound();
     return this.getProduct(principal, product.id, false);
@@ -364,6 +386,113 @@ export class ProductService {
       return this.getProduct(principal, fallback.productId);
     }
     return this.getProduct(principal, found.productId);
+  }
+
+  /**
+   * Topology / planner integration:
+   * resolve a catalog commercial name / order code / part number into product data
+   * the owning app can apply onto a virtual node, and optionally alert when the
+   * node's already-planned configuration does not match that identifier.
+   */
+  async resolveByIdentifier(
+    principal: Principal,
+    catalogId: string,
+    body: { identifier: string; plannedValues?: Record<string, unknown>; productId?: string },
+  ) {
+    const identifier = body.identifier?.trim();
+    if (!identifier) throw invalid("identifier is required.");
+
+    let productPayload: Awaited<ReturnType<ProductService["getProduct"]>>;
+    try {
+      if (body.productId) {
+        productPayload = await this.getProduct(principal, body.productId);
+        if (productPayload.catalog?.id !== catalogId) throw notFound();
+      } else {
+        productPayload = await this.getByIdentifier(principal, catalogId, identifier);
+      }
+    } catch (error) {
+      if (error && typeof error === "object" && "status" in error && (error as { status?: number }).status === 404) {
+        return {
+          status: "unresolved" as const,
+          alert: true,
+          message: "No published catalog product matches that ID.",
+          identifier,
+          product: null,
+          evaluation: null,
+          applyValues: null,
+          mismatches: [],
+        };
+      }
+      throw error;
+    }
+
+    const product = await this.prisma.product.findUnique({ where: { id: productPayload.id } });
+    if (!product) throw notFound();
+    const staff = principal.permissions.has("product.read_draft") && principal.tenantId === product.tenantId;
+    const revisionId = staff && product.draftRevisionId ? product.draftRevisionId : product.publishedRevisionId ?? product.draftRevisionId;
+    if (!revisionId) throw notFound();
+    const revision = await this.prisma.productRevision.findUnique({ where: { id: revisionId } });
+    if (!revision) throw notFound();
+    const { definition } = await this.schemaFor(revision.schemaVersionId);
+    const audience = this.audienceFor(principal);
+    const computed = (revision.computed ?? {}) as { sequences?: Record<string, string> };
+    const baseline = (revision.values as Record<string, unknown>) ?? defaultValues(definition);
+
+    const stored = await this.prisma.productIdentifier.findFirst({
+      where: {
+        tenantId: product.tenantId,
+        normalizedValue: normalizeIdentifier(identifier),
+        productId: product.id,
+      },
+    });
+
+    const evaluation = stored
+      ? evaluateProduct(definition, baseline, { audience, sequences: computed.sequences })
+      : explodeAndEvaluate(definition, identifier, body.plannedValues ?? baseline, { audience, sequences: computed.sequences });
+
+    if ("explodeError" in evaluation && evaluation.explodeError && !stored) {
+      return {
+        status: "unresolved" as const,
+        alert: true,
+        message: evaluation.explodeError,
+        identifier,
+        product: {
+          id: productPayload.id,
+          name: productPayload.name,
+          slug: productPayload.slug,
+          primaryIdentifier: productPayload.primaryIdentifier,
+          familyName: productPayload.family?.name,
+          recordKind: productPayload.recordKind,
+        },
+        evaluation,
+        applyValues: null,
+        mismatches: [],
+      };
+    }
+
+    const comparison = comparePlannedToIdentifier(definition, body.plannedValues, evaluation.values);
+
+    return {
+      status: comparison.status,
+      alert: comparison.alert,
+      message: comparison.message,
+      identifier,
+      product: {
+        id: productPayload.id,
+        name: productPayload.name,
+        slug: productPayload.slug,
+        primaryIdentifier: productPayload.primaryIdentifier,
+        familyName: productPayload.family?.name,
+        recordKind: productPayload.recordKind,
+        catalogSlug: productPayload.catalog?.slug,
+      },
+      evaluation,
+      applyValues: evaluation.values,
+      identifiers: evaluation.identifiers,
+      calculated: evaluation.calculated,
+      details: evaluation.details,
+      mismatches: comparison.mismatches,
+    };
   }
 
   async saveDraft(principal: Principal, id: string, values: Record<string, unknown>) {
@@ -416,6 +545,7 @@ export class ProductService {
     if (!product) throw notFound();
     const staff = principal.permissions.has("product.read_draft") && principal.tenantId === product.tenantId;
     if (!staff && product.status !== "published") throw notFound();
+    if (!staff && !canReadPublishedAccess(principal, product.catalog.visibility, product.accessVisibility)) throw notFound();
     const revisionId = staff && product.draftRevisionId ? product.draftRevisionId : product.publishedRevisionId ?? product.draftRevisionId;
     if (!revisionId) throw notFound();
     const revision = await this.prisma.productRevision.findUnique({ where: { id: revisionId } });
@@ -502,14 +632,32 @@ export class ProductService {
   async updateMeta(principal: Principal, id: string, body: Record<string, unknown>) {
     const product = await this.prisma.product.findFirst({ where: { id, tenantId: principal.tenantId } });
     if (!product) throw notFound();
-    return this.prisma.product.update({
+    const accessVisibility =
+      body.accessVisibility === undefined
+        ? undefined
+        : normalizeAccessVisibility(body.accessVisibility, product.accessVisibility as "public");
+    const updated = await this.prisma.product.update({
       where: { id },
       data: {
         name: typeof body.name === "string" ? body.name : undefined,
         categoryId: typeof body.categoryId === "string" ? body.categoryId : undefined,
         recordKind: typeof body.recordKind === "string" ? body.recordKind : undefined,
+        accessVisibility,
       },
     });
+    if (accessVisibility && accessVisibility !== product.accessVisibility) {
+      await this.audit.record({
+        tenantId: product.tenantId,
+        actorType: principal.type,
+        actorId: principal.userId ?? principal.tokenId,
+        action: "product.access_visibility.update",
+        entityType: "product",
+        entityId: product.id,
+        before: { accessVisibility: product.accessVisibility },
+        after: { accessVisibility },
+      });
+    }
+    return updated;
   }
 
   async overrideIdentifier(principal: Principal, id: string, body: { kind: string; value?: string | null }) {

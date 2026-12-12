@@ -1,8 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { Shell } from "../shell";
-import { api } from "../api";
+import { api } from "../../api";
 
 type Token = { id: string; name: string; tokenPrefix: string; scopes: string[]; visibility: string; revokedAt?: string | null };
 
@@ -31,7 +30,7 @@ export default function TokensPage() {
   }
 
   return (
-    <Shell>
+    <>
       <h1>Access tokens</h1>
       {error ? <div className="error-banner">{error}</div> : null}
       <form className="panel row" onSubmit={create}>
@@ -61,6 +60,6 @@ export default function TokensPage() {
           </tbody>
         </table>
       </div>
-    </Shell>
+    </>
   );
 }

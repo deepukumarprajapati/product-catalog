@@ -200,7 +200,9 @@ function FieldControl({
 }
 
 export function DynamicForm({ fields, values, evaluation, mode, onChange }: Props) {
-  const visibleFields = fields.filter((field) => (mode === "configure" ? field.configure : field.type !== "hidden"));
+  const visibleFields = fields.filter((field) =>
+    mode === "configure" ? Boolean(field.configure ?? field.flags?.configure) : field.type !== "hidden",
+  );
   return (
     <div className={mode === "configure" ? "configure-grid" : "form-stack"}>
       {visibleFields.map((field) => (

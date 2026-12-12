@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { DetailView, type EvaluationView } from "@atlas/ui";
-import { CatalogShell } from "../../../../catalog-shell";
 import { api } from "../../../../api";
 
 export default function SharePage() {
@@ -18,13 +17,13 @@ export default function SharePage() {
   }, [params.shareCode]);
 
   return (
-    <CatalogShell catalogSlug={params.catalogSlug}>
+    <>
       <div className="panel">
         <h1>Shared configuration</h1>
         {error ? <div className="error-banner">{error}</div> : null}
         <div className="identifier">{evaluation?.identifiers?.commercial_name?.value}</div>
         <DetailView evaluation={evaluation} />
       </div>
-    </CatalogShell>
+    </>
   );
 }

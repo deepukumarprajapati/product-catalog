@@ -46,6 +46,10 @@ The seeded NLX Rail Switch publishes as commercial name `NLX20-4TX-EEC-HL`, orde
 - Admin panel for catalogs, schemas, products, media, users, tokens, audit, and settings
 - Public catalog with category browsing, search, configuration, identifier explode, details, downloads, accessories, compare, and share links
 
+## Product flow
+
+Company data isolation, login paths, data filling paths, and demo product detail paths are described in [docs/20-product-flow.md](docs/20-product-flow.md).
+
 ## Planning documents
 
 Architecture and product decisions remain in `docs/`. The open decisions in `docs/16-open-decisions.md` were implemented with their proposed defaults.

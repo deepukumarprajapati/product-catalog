@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Shell } from "../shell";
-import { api } from "../api";
+import { api } from "../../api";
 
 type Media = { id: string; filename: string; mimeType: string; byteSize: number; visibility: string };
 
@@ -19,7 +18,7 @@ export default function MediaPage() {
   }, []);
 
   return (
-    <Shell>
+    <>
       <h1>Media library</h1>
       {message ? <div className="error-banner">{message}</div> : null}
       <div className="panel">
@@ -54,6 +53,6 @@ export default function MediaPage() {
           </tbody>
         </table>
       </div>
-    </Shell>
+    </>
   );
 }

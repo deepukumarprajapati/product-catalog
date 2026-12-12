@@ -1,10 +1,11 @@
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = typeof window !== "undefined" ? sessionStorage.getItem("atlas_access") : null;
+  const isAuthExchange = path.includes("/auth/login") || path.includes("/auth/refresh");
+  const token = typeof window !== "undefined" && !isAuthExchange ? sessionStorage.getItem("atlas_access") : null;
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && !headers.has("Content-Type") && init.body) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(path, { ...init, headers, credentials: "include" });
-  if (response.status === 401 && !path.includes("/auth/login")) {
+  if (response.status === 401 && !isAuthExchange) {
     const refreshed = await fetch("/api/v1/auth/refresh", { method: "POST", credentials: "include" });
     if (refreshed.ok) {
       const data = (await refreshed.json()) as { accessToken: string };

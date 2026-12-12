@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateProduct, explodeAndEvaluate, normalizeValues } from "@atlas/form-engine";
+import {
+  comparePlannedToIdentifier,
+  evaluateProduct,
+  explodeAndEvaluate,
+  normalizeValues,
+} from "@atlas/form-engine";
 import { validateSchema, type SchemaDefinition } from "@atlas/schema";
 import { explodeWithSchemes } from "@atlas/identity-engine";
 
@@ -87,4 +92,27 @@ test("reports nested validation paths", () => {
     port_groups: [{ quantity: null, media_rows: [{ media: "" }], options: { poe: false } }],
   }, { audience: "internal" });
   assert.equal(result.errors.some((error) => error.path === "port_groups[0].media_rows[0].media"), true);
+});
+
+test("topology resolve: ID first returns applied with no alert", () => {
+  const fromId = explodeAndEvaluate(schema, "08", {}, { audience: "internal" });
+  const result = comparePlannedToIdentifier(schema, undefined, fromId.values);
+  assert.equal(result.status, "applied");
+  assert.equal(result.alert, false);
+  assert.equal(fromId.values.fe_ports, "08");
+});
+
+test("topology resolve: matching planned config returns matched", () => {
+  const fromId = explodeAndEvaluate(schema, "08", {}, { audience: "internal" });
+  const result = comparePlannedToIdentifier(schema, { fe_ports: "08", hardware_type: "0" }, fromId.values);
+  assert.equal(result.status, "matched");
+  assert.equal(result.alert, false);
+});
+
+test("topology resolve: conflicting planned config returns mismatched alert", () => {
+  const fromId = explodeAndEvaluate(schema, "08", {}, { audience: "internal" });
+  const result = comparePlannedToIdentifier(schema, { fe_ports: "04", hardware_type: "0" }, fromId.values);
+  assert.equal(result.status, "mismatched");
+  assert.equal(result.alert, true);
+  assert.equal(result.mismatches.some((item) => item.path === "fe_ports"), true);
 });

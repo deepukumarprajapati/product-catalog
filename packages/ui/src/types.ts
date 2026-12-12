@@ -7,6 +7,7 @@ export type FormField = {
   required?: boolean;
   readOnly?: boolean;
   configure?: boolean;
+  flags?: { configure?: boolean; listable?: boolean; searchable?: boolean; filterable?: boolean; comparable?: boolean; exportable?: boolean };
   visibility?: string;
   options?: Array<{ code: string; label: string }>;
   fields?: FormField[];

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { DynamicForm, DetailView, type EvaluationView, type FormField } from "@atlas/ui";
-import { CatalogShell } from "../../../../catalog-shell";
 import { api } from "../../../../api";
 
 type ProductDetail = {
@@ -32,19 +31,33 @@ export default function ProductPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<ProductDetail>(`/api/v1/public/catalogs/${params.catalogSlug}/products/${params.productSlug}`)
+    let cancelled = false;
+    setMessage("");
+    setProduct(null);
+    api<ProductDetail>(
+      `/api/v1/public/catalogs/${params.catalogSlug}/products/${params.productSlug}`,
+      {},
+      { retries: 4 },
+    )
       .then((data) => {
+        if (cancelled) return;
         setProduct(data);
         setValues(data.evaluation.values ?? {});
         setEvaluation(data.evaluation);
         setIdentifier(data.evaluation.identifiers?.commercial_name?.value ?? data.primaryIdentifier ?? "");
         if (data.recordKind !== "family_entry") setTab("details");
       })
-      .catch((err) => setMessage(err.message));
+      .catch((err) => {
+        if (!cancelled) setMessage(err instanceof Error ? err.message : "Request failed.");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [params.catalogSlug, params.productSlug]);
 
   const parts = evaluation?.identifiers?.commercial_name?.parts ?? [];
   const image = product?.media.find((item) => item.role === "primary") ?? product?.media[0];
+  const accessories = useMemo(() => product?.relations.filter((item) => item.type === "accessory") ?? [], [product]);
 
   async function evaluate(next: Record<string, unknown>) {
     if (!product) return;
@@ -64,53 +77,94 @@ export default function ProductPage() {
     }
   }
 
-  const accessories = useMemo(() => product?.relations.filter((item) => item.type === "accessory") ?? [], [product]);
-
   if (!product) {
-    return (
-      <CatalogShell catalogSlug={params.catalogSlug}>
-        <div className="panel">{message || "Loading product…"}</div>
-      </CatalogShell>
-    );
+    return (<div className="panel">{message || "Loading product…"}</div>);
   }
 
+  const liveId = evaluation?.identifiers?.commercial_name?.value ?? product.primaryIdentifier ?? "";
+  const orderCode = evaluation?.identifiers?.order_code?.value;
+  const partNumber = evaluation?.identifiers?.part_number?.value;
+
   return (
-    <CatalogShell catalogSlug={params.catalogSlug}>
-      <div className="panel">
-        <div className="product-head">
-          <div>
-            {image ? <img src={`/api/v1/media/${image.id}`} alt={image.altText || product.name} /> : <div className="muted">No image</div>}
+    <>
+      <div className="id-sticky" aria-live="polite">
+        <div>
+          <div className="id-sticky-label">Live product ID · updates from configuration</div>
+          <div className="id-sticky-value">{liveId || "Select options below to generate ID"}</div>
+          <div className="id-sticky-sub">
+            {orderCode ? <span>Order code: {orderCode}</span> : null}
+            {partNumber ? <span>Part no: {partNumber}</span> : null}
           </div>
+        </div>
+        <div className="id-sticky-meta">
+          <span className="badge">{product.name}</span>
+          <span className="badge">{evaluation?.completion ?? "ready"}</span>
+          {busy ? <span className="badge">Recalculating…</span> : null}
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="product-stage">
+          <div className="media-frame">
+            {image ? (
+              <img src={`/api/v1/media/${image.id}`} alt={image.altText || product.name} />
+            ) : (
+              <div className="muted" style={{ padding: 24, textAlign: "center" }}>
+                Technical product view
+              </div>
+            )}
+          </div>
+
           <div>
-            <div className="muted">{product.name}</div>
-            <div className="row">
-              <input value={identifier} onChange={(event) => setIdentifier(event.target.value)} />
-              <button
-                className="secondary"
-                onClick={async () => {
-                  const result = await api<EvaluationView & { explodeError?: string }>(`/api/v1/products/${product.id}/explode`, {
-                    method: "POST",
-                    body: JSON.stringify({ identifier, values }),
-                  });
-                  if (result.explodeError) {
-                    setMessage(result.explodeError);
-                    return;
-                  }
-                  setEvaluation(result);
-                  setValues(result.values ?? values);
-                  setIdentifier(result.identifiers?.commercial_name?.value ?? identifier);
-                  setMessage("");
-                }}
-              >
-                Apply ID
-              </button>
+            <h1 className="product-title">{product.name}</h1>
+            <p className="muted" style={{ marginTop: 0 }}>
+              {String(values.description ?? "Published catalog product with live identifiers and details.")}
+            </p>
+
+            <div className="id-panel">
+              <div className="id-panel-title">Two ways to work with product ID</div>
+              <p className="muted" style={{ marginTop: 0, marginBottom: 10 }}>
+                Configure options → ID is generated automatically. Or paste a known ID → Apply ID loads that configuration and details.
+              </p>
+              <div className="row">
+                <input
+                  value={identifier}
+                  onChange={(event) => setIdentifier(event.target.value)}
+                  aria-label="Commercial name or order code"
+                  placeholder="Paste commercial name or order code"
+                  style={{ maxWidth: 360 }}
+                />
+                <button
+                  className="secondary"
+                  onClick={async () => {
+                    const result = await api<EvaluationView & { explodeError?: string }>(`/api/v1/products/${product.id}/explode`, {
+                      method: "POST",
+                      body: JSON.stringify({ identifier, values }),
+                    });
+                    if (result.explodeError) {
+                      setMessage(result.explodeError);
+                      return;
+                    }
+                    setEvaluation(result);
+                    setValues(result.values ?? values);
+                    setIdentifier(result.identifiers?.commercial_name?.value ?? identifier);
+                    setMessage("Configuration loaded from ID.");
+                    setTab(product.recordKind === "family_entry" ? "configure" : "details");
+                  }}
+                >
+                  Apply ID
+                </button>
+              </div>
             </div>
-            <div className="identifier">{evaluation?.identifiers?.commercial_name?.value}</div>
+
+            <div className="identifier">{liveId}</div>
             <div className="parts">
-              {parts.map((part) => <span key={part.key}>{part.value}: {part.meaning}</span>)}
+              {parts.map((part) => (
+                <span key={part.key}>{part.value}: {part.meaning}</span>
+              ))}
             </div>
-            <p>{String(values.description ?? "")}</p>
-            <div className="row">
+
+            <div className="action-row">
               <button
                 className="secondary"
                 onClick={() => {
@@ -121,11 +175,14 @@ export default function ProductPage() {
               >
                 Compare
               </button>
-              <a className="secondary" href={`/api/v1/products/${product.id}/datasheet`}>Data Sheet</a>
+              <a className="secondary" href={`/api/v1/products/${product.id}/datasheet`}>Data sheet</a>
               <button
                 className="secondary"
                 onClick={async () => {
-                  const share = await api<{ code: string }>(`/api/v1/products/${product.id}/shares`, { method: "POST", body: JSON.stringify({ values }) });
+                  const share = await api<{ code: string }>(`/api/v1/products/${product.id}/shares`, {
+                    method: "POST",
+                    body: JSON.stringify({ values }),
+                  });
                   const url = `${window.location.origin}/c/${params.catalogSlug}/s/${share.code}`;
                   await navigator.clipboard.writeText(url);
                   setMessage("Share link copied.");
@@ -136,28 +193,38 @@ export default function ProductPage() {
               <button
                 className="secondary"
                 onClick={async () => {
-                  const result = await api<EvaluationView>(`/api/v1/products/${product.id}/reset`, { method: "POST", body: JSON.stringify({ values }) });
+                  const result = await api<EvaluationView>(`/api/v1/products/${product.id}/reset`, {
+                    method: "POST",
+                    body: JSON.stringify({ values }),
+                  });
                   setEvaluation(result);
                   setValues(result.values ?? {});
                 }}
               >
-                Reset All
+                Reset
               </button>
             </div>
-            {busy ? <p className="muted">Recalculating…</p> : null}
-            {message ? <p className="muted">{message}</p> : null}
-            <p className="muted">Status: {evaluation?.completion}</p>
+
+            <div className="row" style={{ marginTop: 12 }}>
+              {busy ? <span className="badge">Recalculating…</span> : null}
+              <span className="badge">{evaluation?.completion ?? "ready"}</span>
+              {message ? <span className="muted">{message}</span> : null}
+            </div>
           </div>
         </div>
 
         <div className="tabs">
-          {product.recordKind === "family_entry" ? <button className={tab === "configure" ? "active" : ""} onClick={() => setTab("configure")}>Configure</button> : null}
+          {product.recordKind === "family_entry" ? (
+            <button className={tab === "configure" ? "active" : ""} onClick={() => setTab("configure")}>Configure</button>
+          ) : null}
           <button className={tab === "details" ? "active" : ""} onClick={() => setTab("details")}>Details</button>
           <button className={tab === "downloads" ? "active" : ""} onClick={() => setTab("downloads")}>Downloads</button>
           <button className={tab === "accessories" ? "active" : ""} onClick={() => setTab("accessories")}>Accessories</button>
         </div>
 
-        {tab === "configure" ? <DynamicForm fields={product.schema.fields} values={values} evaluation={evaluation} mode="configure" onChange={evaluate} /> : null}
+        {tab === "configure" ? (
+          <DynamicForm fields={product.schema.fields} values={values} evaluation={evaluation} mode="configure" onChange={evaluate} />
+        ) : null}
         {tab === "details" ? <DetailView evaluation={evaluation} /> : null}
         {tab === "downloads" ? (
           product.documents.length ? (
@@ -169,20 +236,26 @@ export default function ProductPage() {
                 </li>
               ))}
             </ul>
-          ) : <p className="muted">No documents are available for this product.</p>
+          ) : (
+            <p className="muted">No documents are available for this product.</p>
+          )
         ) : null}
         {tab === "accessories" ? (
           accessories.length ? (
-            <ul>
+            <div className="product-grid">
               {accessories.map((item) => (
-                <li key={item.id}>
-                  <Link href={`/c/${params.catalogSlug}/p/${item.slug}`}>{item.name}</Link> · {item.identifier}
-                </li>
+                <Link key={item.id} href={`/c/${params.catalogSlug}/p/${item.slug}`} className="product-card">
+                  <span className="family">Accessory</span>
+                  <h3>{item.name}</h3>
+                  <div className="id-line">{item.identifier || item.slug}</div>
+                </Link>
               ))}
-            </ul>
-          ) : <p className="muted">No accessories are available for this product.</p>
+            </div>
+          ) : (
+            <p className="muted">No accessories are available for this product.</p>
+          )
         ) : null}
       </div>
-    </CatalogShell>
+    </>
   );
 }

@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Shell } from "../shell";
-import { api } from "../api";
+import { api } from "../../api";
 
 type Event = { id: string; action: string; entityType: string; actorType: string; createdAt: string };
 
@@ -13,7 +12,7 @@ export default function AuditPage() {
     api<Event[]>("/api/v1/audit").then(setItems).catch((err) => setError(err.message));
   }, []);
   return (
-    <Shell>
+    <>
       <h1>Audit</h1>
       {error ? <div className="error-banner">{error}</div> : null}
       <div className="panel">
@@ -31,6 +30,6 @@ export default function AuditPage() {
           </tbody>
         </table>
       </div>
-    </Shell>
+    </>
   );
 }

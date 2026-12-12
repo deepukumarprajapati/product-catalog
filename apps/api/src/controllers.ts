@@ -555,21 +555,21 @@ export class ApiController {
 
   @Public()
   @Get("public/catalogs/:slug")
-  async publicCatalog(@Param("slug") slug: string, @Query("tenant") tenant?: string) {
-    return this.catalogs.resolvePublicCatalog(slug, tenant);
+  async publicCatalog(@Req() req: AuthedRequest, @Param("slug") slug: string, @Query("tenant") tenant?: string) {
+    return this.catalogs.resolvePublicCatalog(slug, tenant, req.principal);
   }
 
   @Public()
   @Get("public/catalogs/:slug/categories")
   async publicCategories(@Req() req: AuthedRequest, @Param("slug") slug: string) {
-    const catalog = await this.catalogs.resolvePublicCatalog(slug);
+    const catalog = await this.catalogs.resolvePublicCatalog(slug, undefined, req.principal);
     return this.catalogs.categoryTree(req.principal, catalog.id, false);
   }
 
   @Public()
   @Get("public/catalogs/:slug/products")
   async publicProducts(@Req() req: AuthedRequest, @Param("slug") slug: string, @Query() query: Record<string, unknown>) {
-    const catalog = await this.catalogs.resolvePublicCatalog(slug);
+    const catalog = await this.catalogs.resolvePublicCatalog(slug, undefined, req.principal);
     return this.products.listProducts(req.principal, catalog.id, query);
   }
 
@@ -582,8 +582,26 @@ export class ApiController {
   @Public()
   @Get("public/catalogs/:slug/id/:identifier")
   async publicIdentifier(@Req() req: AuthedRequest, @Param("slug") slug: string, @Param("identifier") identifier: string) {
-    const catalog = await this.catalogs.resolvePublicCatalog(slug);
+    const catalog = await this.catalogs.resolvePublicCatalog(slug, undefined, req.principal);
     return this.products.getByIdentifier(req.principal, catalog.id, decodeURIComponent(identifier));
+  }
+
+  /**
+   * Topology / planner apps: apply a catalog ID to a virtual node.
+   * - No plannedValues → status "applied" with values to put on the node
+   * - plannedValues that match the ID → status "matched"
+   * - plannedValues that conflict with the ID → status "mismatched" + alert + field diffs
+   */
+  @Public()
+  @Post("public/catalogs/:slug/resolve")
+  async publicResolve(
+    @Req() req: AuthedRequest,
+    @Param("slug") slug: string,
+    @Body() body: { identifier: string; plannedValues?: Record<string, unknown>; productId?: string },
+  ) {
+    checkRateLimit(`resolve:${req.ip}`, 120, 60 * 1000);
+    const catalog = await this.catalogs.resolvePublicCatalog(slug, undefined, req.principal);
+    return this.products.resolveByIdentifier(req.principal, catalog.id, body ?? { identifier: "" });
   }
 
   @Public()

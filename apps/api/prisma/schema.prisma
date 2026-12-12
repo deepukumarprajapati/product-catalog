@@ -193,6 +193,8 @@ model Product {
   name                 String
   slug                 String
   status               String   @default("draft")
+  /// public = anonymous API OK when catalog is public; authenticated = login/token required; customer_group = customer/staff only
+  accessVisibility     String   @default("public")
   draftRevisionId      String?
   publishedRevisionId  String?
   primaryIdentifier    String?

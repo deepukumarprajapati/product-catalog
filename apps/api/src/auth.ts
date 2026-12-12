@@ -75,9 +75,24 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<Request & { principal?: Principal }>();
-    request.principal = await this.resolve(request);
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [context.getHandler(), context.getClass()]);
     const permission = this.reflector.getAllAndOverride<string>(PERMISSION_KEY, [context.getHandler(), context.getClass()]);
+    try {
+      request.principal = await this.resolve(request);
+    } catch (error) {
+      // Stale/invalid Bearer must not block public routes such as login.
+      if (isPublic) {
+        request.principal = {
+          type: "anonymous",
+          roles: [],
+          permissions: new Set(["catalog.read_published", "configuration.evaluate", "inquiry.create"]),
+          catalogIds: [],
+          audience: "public",
+        };
+      } else {
+        throw error;
+      }
+    }
     if (!isPublic && request.principal.type === "anonymous") throw unauthenticated();
     if (permission && !request.principal.permissions.has(permission) && request.principal.type !== "anonymous") {
       throw forbidden();
@@ -160,4 +175,37 @@ export function assertTenant(principal: Principal, tenantId: string) {
 export function catalogAllowed(principal: Principal, catalogId: string) {
   if (!principal.catalogIds.length) return true;
   return principal.catalogIds.includes(catalogId);
+}
+
+export const ACCESS_VISIBILITY = ["public", "authenticated", "customer_group"] as const;
+export type AccessVisibility = (typeof ACCESS_VISIBILITY)[number];
+
+export function normalizeAccessVisibility(value: unknown, fallback: AccessVisibility = "public"): AccessVisibility {
+  if (value === "public" || value === "authenticated" || value === "customer_group") return value;
+  return fallback;
+}
+
+/** Effective published read access for catalog + product API visibility. */
+export function canReadPublishedAccess(
+  principal: Principal,
+  catalogVisibility: string,
+  productAccessVisibility: string = "public",
+): boolean {
+  const catalogAccess = normalizeAccessVisibility(catalogVisibility);
+  const productAccess = normalizeAccessVisibility(productAccessVisibility);
+
+  if (principal.type === "anonymous") {
+    return catalogAccess === "public" && productAccess === "public";
+  }
+
+  if (catalogAccess === "customer_group" || productAccess === "customer_group") {
+    if (principal.permissions.has("product.read_draft") || principal.permissions.has("product.update")) return true;
+    return principal.permissions.has("catalog.read_customer");
+  }
+
+  if (catalogAccess === "authenticated" || productAccess === "authenticated") {
+    return principal.type === "user" || principal.type === "token";
+  }
+
+  return true;
 }

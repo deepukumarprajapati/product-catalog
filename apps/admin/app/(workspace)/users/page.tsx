@@ -1,8 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { Shell } from "../shell";
-import { api } from "../api";
+import { api } from "../../api";
 
 type User = { id: string; email: string; displayName: string; status: string; memberships: Array<{ roles: string[] }> };
 
@@ -28,7 +27,7 @@ export default function UsersPage() {
   }
 
   return (
-    <Shell>
+    <>
       <h1>Users</h1>
       {error ? <div className="error-banner">{error}</div> : null}
       <form className="panel row" onSubmit={onInvite}>
@@ -51,6 +50,6 @@ export default function UsersPage() {
           </tbody>
         </table>
       </div>
-    </Shell>
+    </>
   );
 }

@@ -113,6 +113,8 @@ A published assortment.
 | default_locale | Content language |
 | region_mode | Optional assortment filtering |
 
+Catalog visibility can be changed after publish. Anonymous API access requires `public`.
+
 ### Category
 
 A node in the catalog tree.
@@ -195,6 +197,7 @@ The stable catalog item. A configurable family product can represent a family en
 | record_kind | family_entry, fixed_product, or resolved_variant |
 | slug | Public path key |
 | status | draft, in_review, published, or archived |
+| access_visibility | public, authenticated, or customer_group — API read gate, changeable after publish |
 | draft_revision_id | Current editable revision |
 | published_revision_id | Current public revision |
 | primary_identifier | Cached display identifier of the published revision |

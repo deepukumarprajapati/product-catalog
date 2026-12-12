@@ -289,4 +289,102 @@ export function explodeAndEvaluate(
   return evaluateProduct(definition, exploded.values, options);
 }
 
+export type ResolveStatus = "applied" | "matched" | "mismatched" | "unresolved";
+
+export type ResolveMismatch = {
+  path: string;
+  label: string;
+  planned: unknown;
+  fromIdentifier: unknown;
+};
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a == null && b == null) return true;
+  if (typeof a === "number" && typeof b === "string" && a === Number(b)) return true;
+  if (typeof b === "number" && typeof a === "string" && b === Number(a)) return true;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** True when the planner sent an explicit plannedValues object (ID was applied after planning). */
+export function hasMeaningfulPlannedValues(plannedValues?: Record<string, unknown> | null): boolean {
+  return !!plannedValues && Object.keys(plannedValues).length > 0;
+}
+
+function readPath(values: Record<string, unknown>, path: string): unknown {
+  const parts = path.split(".");
+  let cursor: unknown = values;
+  for (const part of parts) {
+    if (!cursor || typeof cursor !== "object" || Array.isArray(cursor)) return undefined;
+    cursor = (cursor as Record<string, unknown>)[part];
+  }
+  return cursor;
+}
+
+function collectPlannedPaths(fields: FieldDef[], plannedValues: Record<string, unknown>, prefix = ""): Array<{ path: string; label: string }> {
+  const rows: Array<{ path: string; label: string }> = [];
+  for (const field of fields) {
+    if (!(field.key in plannedValues)) continue;
+    if (field.readOnly || field.formulaKey || field.expression || field.configure === false) continue;
+    const path = prefix ? `${prefix}.${field.key}` : field.key;
+    const value = plannedValues[field.key];
+    if (field.type === "group" && value && typeof value === "object" && !Array.isArray(value)) {
+      rows.push(...collectPlannedPaths(field.fields ?? [], value as Record<string, unknown>, path));
+      continue;
+    }
+    rows.push({ path, label: field.label });
+  }
+  return rows;
+}
+
+export function comparePlannedToIdentifier(
+  definition: SchemaDefinition,
+  plannedValues: Record<string, unknown> | undefined,
+  identifierValues: Record<string, unknown>,
+): { status: Exclude<ResolveStatus, "unresolved">; mismatches: ResolveMismatch[]; alert: boolean; message?: string } {
+  // ID-first: planner did not send prior node configuration.
+  if (!hasMeaningfulPlannedValues(plannedValues)) {
+    return {
+      status: "applied",
+      mismatches: [],
+      alert: false,
+      message: "Catalog ID applied. Use the returned values on the virtual node.",
+    };
+  }
+
+  // Only compare fields the planner actually set — missing keys are not conflicts.
+  const plannedPaths = collectPlannedPaths(definition.fields, plannedValues!);
+  const mismatches: ResolveMismatch[] = [];
+
+  for (const planned of plannedPaths) {
+    const plannedValue = readPath(plannedValues!, planned.path);
+    const fromIdentifier = readPath(identifierValues, planned.path);
+    if (isEmpty(plannedValue) && isEmpty(fromIdentifier)) continue;
+    if (!valuesEqual(plannedValue, fromIdentifier)) {
+      mismatches.push({
+        path: planned.path,
+        label: planned.label,
+        planned: plannedValue,
+        fromIdentifier,
+      });
+    }
+  }
+
+  if (mismatches.length) {
+    return {
+      status: "mismatched",
+      mismatches,
+      alert: true,
+      message: "Planned configuration does not match the applied catalog ID.",
+    };
+  }
+
+  return {
+    status: "matched",
+    mismatches: [],
+    alert: false,
+    message: "Planned configuration matches the applied catalog ID.",
+  };
+}
+
 export { defaultValues as createDefaultValues };

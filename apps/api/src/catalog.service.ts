@@ -3,7 +3,7 @@ import { validateSchema, type SchemaDefinition } from "@atlas/schema";
 import { detectFormulaCycle } from "@atlas/calc-engine";
 import { PrismaService } from "./prisma.service";
 import { AuditService } from "./audit.service";
-import { catalogAllowed, type Principal } from "./auth";
+import { catalogAllowed, canReadPublishedAccess, normalizeAccessVisibility, type Principal } from "./auth";
 import { conflict, forbidden, invalid, notFound, slugify } from "./common";
 
 @Injectable()
@@ -38,7 +38,7 @@ export class CatalogService {
         tenantId,
         name: body.name,
         slug,
-        visibility: body.visibility ?? "public",
+        visibility: normalizeAccessVisibility(body.visibility),
         description: body.description ?? "",
         status: "draft",
       },
@@ -63,11 +63,13 @@ export class CatalogService {
   async updateCatalog(principal: Principal, id: string, body: Record<string, unknown>) {
     const catalog = await this.getCatalog(principal, id);
     if (catalog.tenantId !== principal.tenantId) throw notFound();
+    const visibility =
+      body.visibility === undefined ? undefined : normalizeAccessVisibility(body.visibility, catalog.visibility as "public");
     return this.prisma.catalog.update({
       where: { id },
       data: {
         name: typeof body.name === "string" ? body.name : undefined,
-        visibility: typeof body.visibility === "string" ? body.visibility : undefined,
+        visibility,
         description: typeof body.description === "string" ? body.description : undefined,
         status: typeof body.status === "string" ? body.status : undefined,
       },
@@ -79,7 +81,7 @@ export class CatalogService {
     return this.prisma.catalog.update({ where: { id: catalog.id }, data: { status: "published" } });
   }
 
-  async resolvePublicCatalog(slug: string, tenantSlug?: string) {
+  async resolvePublicCatalog(slug: string, tenantSlug?: string, principal?: Principal) {
     const catalogs = await this.prisma.catalog.findMany({
       where: {
         slug,
@@ -89,7 +91,12 @@ export class CatalogService {
       include: { tenant: true },
     });
     if (catalogs.length !== 1) throw notFound("Catalog not found.");
-    return catalogs[0];
+    const catalog = catalogs[0];
+    const caller = principal ?? ({ type: "anonymous", roles: [], permissions: new Set(), catalogIds: [], audience: "public" } as Principal);
+    if (!canReadPublishedAccess(caller, catalog.visibility, "public")) {
+      throw notFound("Catalog not found.");
+    }
+    return catalog;
   }
 
   async categoryTree(principal: Principal, catalogId: string, staff = false) {
@@ -103,15 +110,18 @@ export class CatalogService {
         catalogId: catalog.id,
         ...(staff && principal.permissions.has("product.read_draft") ? { status: { not: "archived" } } : { status: "published" }),
       },
-      select: { id: true, categoryId: true },
+      select: { id: true, categoryId: true, accessVisibility: true },
     });
+    const visibleProducts = products.filter((product) =>
+      staff || canReadPublishedAccess(principal, catalog.visibility, product.accessVisibility),
+    );
     const childrenOf = (parentId: string | null): string[] => {
       const direct = categories.filter((item) => item.parentId === parentId).map((item) => item.id);
       return direct.flatMap((id) => [id, ...childrenOf(id)]);
     };
     const countFor = (categoryId: string) => {
       const ids = new Set([categoryId, ...childrenOf(categoryId)]);
-      return products.filter((product) => ids.has(product.categoryId)).length;
+      return visibleProducts.filter((product) => ids.has(product.categoryId)).length;
     };
     const build = (parentId: string | null): unknown[] =>
       categories
