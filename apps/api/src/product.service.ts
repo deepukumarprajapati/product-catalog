@@ -7,7 +7,7 @@ import {
   resetValues,
   defaultValues,
 } from "@atlas/form-engine";
-import { normalizeIdentifier } from "@atlas/identity-engine";
+import { explodeWithSchemes, normalizeIdentifier } from "@atlas/identity-engine";
 import type { SchemaDefinition } from "@atlas/schema";
 import type { Audience } from "@atlas/shared";
 import { evaluateExpression, isTruthy } from "@atlas/calc-engine";
@@ -363,29 +363,96 @@ export class ProductService {
 
   async getBySlug(principal: Principal, catalogSlug: string, productSlug: string) {
     const catalog = await this.catalogs.resolvePublicCatalog(catalogSlug, undefined, principal);
-    const product = await this.prisma.product.findUnique({ where: { catalogId_slug: { catalogId: catalog.id, slug: productSlug } } });
-    if (!product) throw notFound();
-    return this.getProduct(principal, product.id, false);
+    const decoded = decodeURIComponent(productSlug);
+    const product = await this.prisma.product.findUnique({ where: { catalogId_slug: { catalogId: catalog.id, slug: decoded } } });
+    if (product) return this.getProduct(principal, product.id, false);
+    return this.getByIdentifier(principal, catalog.id, decoded);
+  }
+
+  async getByIdentifierAcrossCatalogs(principal: Principal, identifier: string) {
+    const catalogs = await this.prisma.catalog.findMany({
+      where: { status: "published" },
+      select: { id: true },
+    });
+    for (const catalog of catalogs) {
+      try {
+        return await this.getByIdentifier(principal, catalog.id, identifier);
+      } catch (error) {
+        if (error && typeof error === "object" && "status" in error && (error as { status?: number }).status === 404) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw notFound();
   }
 
   async getByIdentifier(principal: Principal, catalogId: string, identifier: string) {
+    const normalized = normalizeIdentifier(identifier);
     const found = await this.prisma.productIdentifier.findFirst({
       where: {
         tenantId: principal.tenantId ?? undefined,
-        normalizedValue: normalizeIdentifier(identifier),
+        normalizedValue: normalized,
         product: { catalogId, status: principal.permissions.has("product.read_draft") ? { not: "archived" } : "published" },
       },
     });
-    if (!found) {
-      const catalog = await this.prisma.catalog.findUnique({ where: { id: catalogId } });
-      if (!catalog) throw notFound();
-      const fallback = await this.prisma.productIdentifier.findFirst({
-        where: { tenantId: catalog.tenantId, normalizedValue: normalizeIdentifier(identifier), product: { catalogId, status: "published" } },
-      });
-      if (!fallback) throw notFound();
+    if (found) {
+      return this.getProduct(principal, found.productId);
+    }
+
+    const catalog = await this.prisma.catalog.findUnique({ where: { id: catalogId } });
+    if (!catalog) throw notFound();
+    const fallback = await this.prisma.productIdentifier.findFirst({
+      where: { tenantId: catalog.tenantId, normalizedValue: normalized, product: { catalogId, status: "published" } },
+    });
+    if (fallback) {
       return this.getProduct(principal, fallback.productId);
     }
-    return this.getProduct(principal, found.productId);
+
+    // Dynamic variant lookup: explode identifier against published configurable products in this catalog.
+    const candidates = await this.prisma.product.findMany({
+      where: {
+        tenantId: catalog.tenantId,
+        catalogId,
+        status: "published",
+        publishedRevisionId: { not: null },
+      },
+      include: {
+        family: true,
+        catalog: { include: { tenant: true } },
+        mediaLinks: { include: { media: true, document: { include: { media: true } } }, orderBy: { sortOrder: "asc" } },
+        relationsFrom: { include: { toProduct: true }, orderBy: { sortOrder: "asc" } },
+        labels: { include: { label: true } },
+      },
+    });
+
+    const staff = principal.permissions.has("product.read_draft") && principal.tenantId === catalog.tenantId;
+    const audience = this.audienceFor(principal);
+
+    for (const product of candidates) {
+      if (!staff && !canReadPublishedAccess(principal, product.catalog.visibility, product.accessVisibility)) continue;
+      if (!product.publishedRevisionId) continue;
+      const revision = await this.prisma.productRevision.findUnique({ where: { id: product.publishedRevisionId } });
+      if (!revision) continue;
+      const { definition } = await this.schemaFor(revision.schemaVersionId);
+      const baseline = (revision.values ?? {}) as Record<string, unknown>;
+      let values = baseline;
+      if (product.family.kind === "configurable") {
+        const exploded = explodeWithSchemes(definition, identifier, baseline);
+        if (!exploded.ok) continue;
+        values = exploded.values;
+      }
+      const computed = (revision.computed ?? {}) as { sequences?: Record<string, string> };
+      const evaluated = evaluateProduct(definition, values, { audience, sequences: computed.sequences });
+      if (evaluated.completion !== "complete" || evaluated.errors.length > 0) continue;
+      const matches = Object.values(evaluated.identifiers).some(
+        (item) => item?.value && normalizeIdentifier(item.value) === normalized,
+      );
+      if (!matches) continue;
+      return this.presentProduct(product, { ...revision, values: evaluated.values }, definition, evaluated, audience, staff);
+    }
+
+    throw notFound();
   }
 
   /**

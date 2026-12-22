@@ -5,12 +5,14 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { DynamicForm, DetailView, type EvaluationView, type FormField } from "@atlas/ui";
 import { api } from "../../../../api";
+import { useActiveCategory } from "../../../../catalog-shell";
 
 type ProductDetail = {
   id: string;
   name: string;
   slug: string;
   recordKind: string;
+  categoryId?: string;
   primaryIdentifier?: string;
   catalog: { slug: string };
   schema: { fields: FormField[] };
@@ -29,6 +31,8 @@ export default function ProductPage() {
   const [identifier, setIdentifier] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useActiveCategory(product?.categoryId);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +63,14 @@ export default function ProductPage() {
   const image = product?.media.find((item) => item.role === "primary") ?? product?.media[0];
   const accessories = useMemo(() => product?.relations.filter((item) => item.type === "accessory") ?? [], [product]);
 
+  function syncUrlToId(nextId?: string) {
+    if (!nextId || typeof window === "undefined") return;
+    const nextPath = `/c/${params.catalogSlug}/p/${encodeURIComponent(nextId)}`;
+    if (window.location.pathname !== nextPath) {
+      window.history.replaceState(null, "", nextPath);
+    }
+  }
+
   async function evaluate(next: Record<string, unknown>) {
     if (!product) return;
     setValues(next);
@@ -69,7 +81,11 @@ export default function ProductPage() {
         body: JSON.stringify({ values: next }),
       });
       setEvaluation(result);
-      setIdentifier(result.identifiers?.commercial_name?.value ?? identifier);
+      const nextId = result.identifiers?.commercial_name?.value;
+      if (nextId) {
+        setIdentifier(nextId);
+        syncUrlToId(nextId);
+      }
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Evaluation failed.");
     } finally {
@@ -87,19 +103,21 @@ export default function ProductPage() {
 
   return (
     <>
-      <div className="id-sticky" aria-live="polite">
-        <div>
-          <div className="id-sticky-label">Live product ID · updates from configuration</div>
-          <div className="id-sticky-value">{liveId || "Select options below to generate ID"}</div>
-          <div className="id-sticky-sub">
-            {orderCode ? <span>Order code: {orderCode}</span> : null}
-            {partNumber ? <span>Part no: {partNumber}</span> : null}
+      <div className="id-sticky-slot">
+        <div className="id-sticky" aria-live="polite">
+          <div>
+            <div className="id-sticky-label">Live product ID · updates from configuration</div>
+            <div className="id-sticky-value">{liveId || "Select options below to generate ID"}</div>
+            <div className="id-sticky-sub">
+              {orderCode ? <span>Order code: {orderCode}</span> : null}
+              {partNumber ? <span>Part no: {partNumber}</span> : null}
+            </div>
           </div>
-        </div>
-        <div className="id-sticky-meta">
-          <span className="badge">{product.name}</span>
-          <span className="badge">{evaluation?.completion ?? "ready"}</span>
-          {busy ? <span className="badge">Recalculating…</span> : null}
+          <div className="id-sticky-meta">
+            <span className="badge">{product.name}</span>
+            <span className="badge">{evaluation?.completion ?? "ready"}</span>
+            {busy ? <span className="badge">Recalculating…</span> : null}
+          </div>
         </div>
       </div>
 
@@ -147,7 +165,9 @@ export default function ProductPage() {
                     }
                     setEvaluation(result);
                     setValues(result.values ?? values);
-                    setIdentifier(result.identifiers?.commercial_name?.value ?? identifier);
+                    const nextId = result.identifiers?.commercial_name?.value ?? identifier;
+                    setIdentifier(nextId);
+                    syncUrlToId(nextId);
                     setMessage("Configuration loaded from ID.");
                     setTab(product.recordKind === "family_entry" ? "configure" : "details");
                   }}
@@ -199,6 +219,11 @@ export default function ProductPage() {
                   });
                   setEvaluation(result);
                   setValues(result.values ?? {});
+                  const nextId = result.identifiers?.commercial_name?.value;
+                  if (nextId) {
+                    setIdentifier(nextId);
+                    syncUrlToId(nextId);
+                  }
                 }}
               >
                 Reset

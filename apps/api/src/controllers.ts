@@ -580,10 +580,45 @@ export class ApiController {
   }
 
   @Public()
+  @Get("product/detail/:identifier")
+  async publicProductDetailById(@Req() req: AuthedRequest, @Param("identifier") identifier: string) {
+    const product = await this.products.getByIdentifierAcrossCatalogs(req.principal, decodeURIComponent(identifier));
+    return {
+      id: product.id,
+      name: product.name,
+      slug: product.slug,
+      status: product.status,
+      primaryIdentifier: product.primaryIdentifier,
+      completion: product.completion ?? product.evaluation?.completion,
+      catalog: product.catalog,
+      family: product.family,
+      identifiers: product.evaluation?.identifiers ?? {},
+      values: product.evaluation?.values ?? {},
+      calculated: product.evaluation?.calculated ?? {},
+      details: product.evaluation?.details ?? [],
+    };
+  }
+
+  @Public()
   @Get("public/catalogs/:slug/id/:identifier")
   async publicIdentifier(@Req() req: AuthedRequest, @Param("slug") slug: string, @Param("identifier") identifier: string) {
     const catalog = await this.catalogs.resolvePublicCatalog(slug, undefined, req.principal);
-    return this.products.getByIdentifier(req.principal, catalog.id, decodeURIComponent(identifier));
+    const product = await this.products.getByIdentifier(req.principal, catalog.id, decodeURIComponent(identifier));
+    // Lookup-by-ID returns resolved values only — not the form schema (use product slug route for configurator).
+    return {
+      id: product.id,
+      name: product.name,
+      slug: product.slug,
+      status: product.status,
+      primaryIdentifier: product.primaryIdentifier,
+      completion: product.completion ?? product.evaluation?.completion,
+      catalog: product.catalog,
+      family: product.family,
+      identifiers: product.evaluation?.identifiers ?? {},
+      values: product.evaluation?.values ?? {},
+      calculated: product.evaluation?.calculated ?? {},
+      details: product.evaluation?.details ?? [],
+    };
   }
 
   /**

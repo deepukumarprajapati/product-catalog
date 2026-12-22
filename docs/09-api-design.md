@@ -197,7 +197,7 @@ The public web application can use the same API. Optional catalog-facing aliases
 | GET | `/public/catalogs/{slug}` | Public / token / signed-in | Catalog metadata |
 | GET | `/public/catalogs/{slug}/products` | Public / token / signed-in | Published product list |
 | GET | `/public/catalogs/{slug}/products/{productSlug}` | Public / token / signed-in | Published product detail |
-| GET | `/public/catalogs/{slug}/id/{identifier}` | Public / token / signed-in | Resolve commercial name / order code / part number to a product |
+| GET | `/public/catalogs/{slug}/id/{identifier}` | Public / token / signed-in | Resolve commercial name / order code / part number to product values (no schema) |
 | POST | `/public/catalogs/{slug}/resolve` | Public / token / signed-in | Topology resolve: hydrate a node from a catalog ID and detect planned-config mismatch |
 
 ### Topology resolve

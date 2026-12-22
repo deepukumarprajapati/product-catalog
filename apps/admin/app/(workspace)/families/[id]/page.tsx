@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { Alert, App, Button, Card, Flex, Form, Input, Skeleton, Space, Tag, Typography } from "antd";
+import { CheckCircleOutlined, PlusOutlined, SaveOutlined, SettingOutlined } from "@ant-design/icons";
 import { api } from "../../../api";
+import { PageHeader } from "../../../page-header";
 import { SchemaBuilder, type SchemaDefinition } from "../../../schema-builder";
 
 type Family = {
@@ -11,6 +14,7 @@ type Family = {
   name: string;
   kind: string;
   activeSchemaVersionId?: string;
+  catalogId?: string;
   schemas: Array<{ id: string; versionNumber: number; status: string; definition: SchemaDefinition }>;
 };
 
@@ -56,24 +60,26 @@ const emptySchema: SchemaDefinition = {
   listColumns: ["name", "part_number"],
 };
 
+const STATUS_COLORS: Record<string, string> = { published: "cyan", draft: "gold", archived: "default" };
+
+const { Text } = Typography;
+
 export default function FamilyPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const { message } = App.useApp();
   const [family, setFamily] = useState<Family | null>(null);
   const [definition, setDefinition] = useState<SchemaDefinition>(emptySchema);
-  const [productName, setProductName] = useState("");
-  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<"" | "save" | "publish" | "product">("");
+  const [productForm] = Form.useForm<{ name: string }>();
 
-  async function load() {
+  const load = useCallback(async () => {
     const data = await api<Family>(`/api/v1/families/${params.id}`);
     setFamily(data);
     const current = data.schemas[0];
     if (current?.definition) {
-      setDefinition({
-        ...emptySchema,
-        ...current.definition,
-        fields: current.definition.fields ?? [],
-      });
+      setDefinition({ ...emptySchema, ...current.definition, fields: current.definition.fields ?? [] });
     } else {
       setDefinition({
         ...emptySchema,
@@ -81,90 +87,140 @@ export default function FamilyPage() {
         title: data.name,
       });
     }
-  }
-
-  useEffect(() => {
-    load().catch((err) => setMessage(err.message));
+    return data;
   }, [params.id]);
 
-  async function save() {
-    if (!family) return;
-    let schemaId = family.schemas[0]?.id;
-    if (!schemaId || family.schemas[0]?.status !== "draft") {
-      const created = await api<{ id: string }>(`/api/v1/families/${family.id}/schemas`, {
-        method: "POST",
-        body: JSON.stringify(definition),
-      });
-      schemaId = created.id;
-    } else {
-      await api(`/api/v1/schemas/${schemaId}`, { method: "PUT", body: JSON.stringify(definition) });
+  useEffect(() => {
+    load().catch((err) => setError(err.message));
+  }, [load]);
+
+  async function run(kind: typeof busy, action: () => Promise<void>) {
+    setBusy(kind);
+    setError("");
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Request failed.");
+    } finally {
+      setBusy("");
     }
-    setMessage("Schema draft saved.");
-    await load();
-    return schemaId;
   }
+
+  async function saveDraft(current: Family) {
+    const latest = current.schemas[0];
+    if (latest && latest.status === "draft") {
+      await api(`/api/v1/schemas/${latest.id}`, { method: "PUT", body: JSON.stringify(definition) });
+      return latest.id;
+    }
+    const created = await api<{ id: string }>(`/api/v1/families/${current.id}/schemas`, {
+      method: "POST",
+      body: JSON.stringify(definition),
+    });
+    return created.id;
+  }
+
+  const save = () =>
+    run("save", async () => {
+      if (!family) return;
+      const schemaId = await saveDraft(family);
+      if (schemaId !== family.schemas[0]?.id) await load();
+      message.success("Schema draft saved.");
+    });
+
+  const publish = () =>
+    run("publish", async () => {
+      if (!family) return;
+      const schemaId = await saveDraft(family);
+      await api(`/api/v1/schemas/${schemaId}/publish`, { method: "POST" });
+      await load();
+      message.success("Schema published.");
+    });
+
+  const createProduct = (fields: { name: string }) =>
+    run("product", async () => {
+      const product = await api<{ id: string }>(`/api/v1/families/${params.id}/products`, {
+        method: "POST",
+        body: JSON.stringify({ name: fields.name }),
+      });
+      router.push(`/products/${product.id}`);
+    });
+
+  if (!family && !error) {
+    return (
+      <>
+        <Skeleton active title={{ width: 280 }} paragraph={{ rows: 1 }} />
+        <Card style={{ marginTop: 16 }}><Skeleton active paragraph={{ rows: 10 }} /></Card>
+      </>
+    );
+  }
+
+  const latest = family?.schemas[0];
 
   return (
     <>
-      <h1>{family?.name ?? "Family"}</h1>
-      {message ? <p className="muted">{message}</p> : null}
-      <div className="row">
-        <Link href={`/families/${params.id}/schema`}>Open full schema designer</Link>
-        <span className="badge">{family?.kind ?? "family"}</span>
-      </div>
+      <PageHeader
+        title={family?.name ?? "Family"}
+        crumbs={[
+          { label: "Catalogs", href: "/catalogs" },
+          ...(family?.catalogId ? [{ label: "Catalog", href: `/catalogs/${family.catalogId}` }] : []),
+          { label: family?.name ?? "Family" },
+        ]}
+        description="Define the schema for this family, then create products that use it."
+        tags={
+          <>
+            <Tag>{family?.kind === "configurable" ? "Configurable" : "Fixed"}</Tag>
+            {latest ? <Tag color={STATUS_COLORS[latest.status] ?? "default"}>Schema v{latest.versionNumber} · {latest.status}</Tag> : <Tag>No schema</Tag>}
+          </>
+        }
+        extra={
+          <>
+            <Link href={`/families/${params.id}/schema`}>
+              <Button icon={<SettingOutlined />}>Full schema designer</Button>
+            </Link>
+            <Button icon={<SaveOutlined />} loading={busy === "save"} disabled={!!busy && busy !== "save"} onClick={save}>
+              Save draft
+            </Button>
+            <Button type="primary" icon={<CheckCircleOutlined />} loading={busy === "publish"} disabled={!!busy && busy !== "publish"} onClick={publish}>
+              Publish schema
+            </Button>
+          </>
+        }
+      />
 
-      <div className="panel" style={{ marginTop: 16 }}>
-        <h2>Create product in this family</h2>
-        <form
-          className="row"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            try {
-              const product = await api<{ id: string }>(`/api/v1/families/${params.id}/products`, {
-                method: "POST",
-                body: JSON.stringify({ name: productName }),
-              });
-              router.push(`/products/${product.id}`);
-            } catch (err) {
-              setMessage(err instanceof Error ? err.message : "Create product failed.");
-            }
-          }}
+      {error ? <Alert type="error" showIcon closable title={error} onClose={() => setError("")} style={{ marginBottom: 16 }} /> : null}
+
+      <Flex vertical gap={16}>
+        <Card title="Create product in this family" size="small">
+          <Form form={productForm} layout="inline" onFinish={createProduct} requiredMark={false}>
+            <Form.Item name="name" rules={[{ required: true, message: "Enter a product name" }]} style={{ flex: "1 1 280px" }}>
+              <Input placeholder="Product name" />
+            </Form.Item>
+            <Button type="primary" htmlType="submit" icon={<PlusOutlined />} loading={busy === "product"}>
+              Create product
+            </Button>
+          </Form>
+        </Card>
+
+        <Card
+          title="Schema"
+          extra={
+            family?.schemas.length ? (
+              <Space size={4} wrap>
+                <Text type="secondary">Versions:</Text>
+                {family.schemas.map((schema) => (
+                  <Tag key={schema.id} color={STATUS_COLORS[schema.status] ?? "default"}>
+                    v{schema.versionNumber} {schema.status}
+                  </Tag>
+                ))}
+              </Space>
+            ) : (
+              <Text type="secondary">No versions yet — save a draft to create one.</Text>
+            )
+          }
         >
-          <input placeholder="Product name" value={productName} onChange={(event) => setProductName(event.target.value)} required />
-          <button className="primary" type="submit">Create product</button>
-        </form>
-      </div>
-
-      <div className="panel" style={{ marginTop: 16 }}>
-        <h2>Schema versions</h2>
-        <ul>
-          {family?.schemas.map((schema) => (
-            <li key={schema.id}>Version {schema.versionNumber} · {schema.status}</li>
-          ))}
-          {!family?.schemas.length ? <li className="muted">No versions yet — save a draft to create one.</li> : null}
-        </ul>
-
-        <SchemaBuilder definition={definition} onChange={setDefinition} showAdvancedJson />
-
-        <div className="row" style={{ marginTop: 16 }}>
-          <button className="secondary" onClick={() => save().catch((err) => setMessage(err.message))}>Save draft</button>
-          <button
-            className="primary"
-            onClick={async () => {
-              try {
-                const schemaId = await save();
-                if (schemaId) await api(`/api/v1/schemas/${schemaId}/publish`, { method: "POST" });
-                setMessage("Schema published.");
-                await load();
-              } catch (err) {
-                setMessage(err instanceof Error ? err.message : "Publish failed.");
-              }
-            }}
-          >
-            Publish schema
-          </button>
-        </div>
-      </div>
-  </>
+          <SchemaBuilder definition={definition} onChange={setDefinition} showAdvancedJson />
+        </Card>
+      </Flex>
+    </>
   );
 }

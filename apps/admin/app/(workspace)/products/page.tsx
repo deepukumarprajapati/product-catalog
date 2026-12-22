@@ -29,34 +29,62 @@ export default function ProductsPage() {
   const [productName, setProductName] = useState("");
   const [items, setItems] = useState<Product[]>([]);
   const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
     api<Catalog[]>("/api/v1/catalogs").then((list) => {
       setCatalogs(list);
       if (list[0]) setCatalogId(list[0].id);
-    }).catch((err) => setMessage(err.message));
+      else setLoading(false);
+    }).catch((err) => {
+      setMessage(err.message);
+      setLoading(false);
+    });
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(q.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [q]);
 
   useEffect(() => {
     if (!catalogId) return;
     api<Family[]>(`/api/v1/catalogs/${catalogId}/families`).then((list) => {
       setFamilies(list);
-      if (list[0]) setFamilyId(list[0].id);
+      setFamilyId(list[0]?.id ?? "");
     }).catch(() => setFamilies([]));
-    api<{ items: Product[] }>(`/api/v1/catalogs/${catalogId}/products?includeDrafts=true&q=${encodeURIComponent(q)}`)
-      .then((result) => setItems(result.items))
-      .catch((err) => setMessage(err.message));
-  }, [catalogId, q]);
+  }, [catalogId]);
+
+  useEffect(() => {
+    if (!catalogId) return;
+    let cancelled = false;
+    setLoading(true);
+    api<{ items: Product[] }>(`/api/v1/catalogs/${catalogId}/products?includeDrafts=true&q=${encodeURIComponent(query)}`)
+      .then((result) => !cancelled && setItems(result.items))
+      .catch((err) => !cancelled && setMessage(err.message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogId, query]);
 
   async function createProduct(event: FormEvent) {
     event.preventDefault();
     setMessage("");
-    const product = await api<{ id: string }>(`/api/v1/families/${familyId}/products`, {
-      method: "POST",
-      body: JSON.stringify({ name: productName }),
-    });
-    router.push(`/products/${product.id}`);
+    setCreating(true);
+    try {
+      const product = await api<{ id: string }>(`/api/v1/families/${familyId}/products`, {
+        method: "POST",
+        body: JSON.stringify({ name: productName }),
+      });
+      router.push(`/products/${product.id}`);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Create product failed.");
+      setCreating(false);
+    }
   }
 
   return (
@@ -96,7 +124,7 @@ export default function ProductsPage() {
                 style={{ width: 220 }}
                 required
               />
-              <Button type="primary" htmlType="submit" size="middle" icon={<PlusOutlined />}>
+              <Button type="primary" htmlType="submit" size="middle" icon={<PlusOutlined />} loading={creating} disabled={!familyId}>
                 Create product
               </Button>
             </Space>
@@ -113,6 +141,7 @@ export default function ProductsPage() {
           />
           <Table
             rowKey="id"
+            loading={loading}
             dataSource={items}
             pagination={{ pageSize: 10 }}
             columns={[

@@ -162,9 +162,59 @@ export function generateIdentifiers(
   return result;
 }
 
-export function explodeIdentifier(scheme: IdentifierScheme, input: string, current: Record<string, unknown> = {}): { values: Record<string, unknown>; ok: boolean; message?: string } {
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function explodeTemplate(
+  template: string,
+  input: string,
+  current: Record<string, unknown>,
+  definition?: SchemaDefinition,
+): { values: Record<string, unknown>; ok: boolean; message?: string } {
+  const tokenRegex = /\{([^}]+)\}/g;
+  const tokens: Array<{ path: string; optionMap?: Map<string, string> }> = [];
+  let pattern = "^";
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRegex.exec(template)) !== null) {
+    pattern += escapeRegex(template.slice(lastIndex, match.index));
+    const path = match[1].split("|")[0].trim();
+    const field = definition?.fields?.find((f) => f.key === path);
+    if (field?.options?.length) {
+      const sorted = [...field.options].sort((a, b) => b.code.length - a.code.length);
+      const optionMap = new Map(sorted.map((opt) => [opt.code.toLowerCase(), opt.code]));
+      tokens.push({ path, optionMap });
+      pattern += `(${sorted.map((opt) => escapeRegex(opt.code)).join("|")})`;
+    } else {
+      tokens.push({ path });
+      pattern += "(.+?)";
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  pattern += escapeRegex(template.slice(lastIndex)) + "$";
+  if (!tokens.length) return { values: current, ok: false, message: "Template has no placeholders." };
+  const matched = new RegExp(pattern, "i").exec(input);
+  if (!matched) return { values: current, ok: false, message: "Identifier does not match template." };
+  const next = { ...current };
+  tokens.forEach((token, index) => {
+    const raw = matched[index + 1];
+    next[token.path] = token.optionMap?.get(raw.toLowerCase()) ?? raw;
+  });
+  return { values: next, ok: true };
+}
+
+export function explodeIdentifier(
+  scheme: IdentifierScheme,
+  input: string,
+  current: Record<string, unknown> = {},
+  definition?: SchemaDefinition,
+): { values: Record<string, unknown>; ok: boolean; message?: string } {
   const source = (input ?? "").trim();
   if (!source) return { values: current, ok: false, message: "Enter an identifier to expand." };
+  if (scheme.mode === "template" && scheme.template) {
+    return explodeTemplate(scheme.template, source, current, definition);
+  }
   if (scheme.mode !== "segments" || !scheme.explodeEnabled) {
     return { values: current, ok: false, message: "This identifier scheme cannot expand values." };
   }
@@ -255,9 +305,11 @@ function explodeCommercialName(definition: SchemaDefinition, input: string, curr
 }
 
 export function explodeWithSchemes(definition: SchemaDefinition, input: string, current: Record<string, unknown> = {}): { values: Record<string, unknown>; ok: boolean; message?: string } {
-  const schemes = (definition.identifierSchemes ?? []).filter((scheme) => scheme.explodeEnabled);
+  const schemes = (definition.identifierSchemes ?? []).filter(
+    (scheme) => scheme.explodeEnabled || (scheme.mode === "template" && Boolean(scheme.template)),
+  );
   for (const scheme of schemes) {
-    const exploded = explodeIdentifier(scheme, input, current);
+    const exploded = explodeIdentifier(scheme, input, current, definition);
     if (exploded.ok) return exploded;
   }
   const commercial = explodeCommercialName(definition, input, current);

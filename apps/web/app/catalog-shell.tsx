@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Button, Input, Space } from "antd";
 import {
   ApartmentOutlined,
@@ -23,30 +23,56 @@ type ShellCache = {
 
 const shellCache = new Map<string, ShellCache>();
 
-function Tree({ nodes, catalogSlug }: { nodes: Category[]; catalogSlug: string }) {
+const ActiveCategoryContext = createContext<(id: string | null) => void>(() => {});
+
+export function useActiveCategory(categoryId?: string | null) {
+  const setActiveCategoryId = useContext(ActiveCategoryContext);
+  useEffect(() => {
+    setActiveCategoryId(categoryId ?? null);
+    return () => setActiveCategoryId(null);
+  }, [categoryId, setActiveCategoryId]);
+}
+
+function Tree({
+  nodes,
+  catalogSlug,
+  pathname,
+  activeCategoryId,
+}: {
+  nodes: Category[];
+  catalogSlug: string;
+  pathname: string;
+  activeCategoryId: string | null;
+}) {
   return (
     <div>
-      {nodes.map((node) => (
-        <div key={node.id}>
-          <Link href={`/c/${catalogSlug}/${node.slug}`}>
-            <span>{node.name}</span>
-            <span className="count">{node.count}</span>
-          </Link>
-          {node.children?.length ? (
-            <div className="children">
-              <Tree nodes={node.children} catalogSlug={catalogSlug} />
-            </div>
-          ) : null}
-        </div>
-      ))}
+      {nodes.map((node) => {
+        const href = `/c/${catalogSlug}/${node.slug}`;
+        const active = pathname === href || (activeCategoryId !== null && node.id === activeCategoryId);
+        return (
+          <div key={node.id}>
+            <Link href={href} className={active ? "active" : undefined} aria-current={active ? "page" : undefined}>
+              <span>{node.name}</span>
+              <span className="count">{node.count}</span>
+            </Link>
+            {node.children?.length ? (
+              <div className="children">
+                <Tree nodes={node.children} catalogSlug={catalogSlug} pathname={pathname} activeCategoryId={activeCategoryId} />
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 export function CatalogShell({ catalogSlug, children }: { catalogSlug: string; children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const cached = shellCache.get(catalogSlug);
   const [categories, setCategories] = useState<Category[]>(() => cached?.categories ?? []);
+  const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [catalogName, setCatalogName] = useState(() => cached?.catalogName ?? "Product Catalog");
   const [account, setAccount] = useState("");
@@ -144,9 +170,11 @@ export function CatalogShell({ catalogSlug, children }: { catalogSlug: string; c
       <div className="layout">
         <aside className="panel tree tree-panel">
           <h2><ApartmentOutlined /> Browse</h2>
-          <Tree nodes={categories} catalogSlug={catalogSlug} />
+          <Tree nodes={categories} catalogSlug={catalogSlug} pathname={pathname} activeCategoryId={activeCategoryId} />
         </aside>
-        <main>{children}</main>
+        <ActiveCategoryContext.Provider value={setActiveCategoryId}>
+          <main>{children}</main>
+        </ActiveCategoryContext.Provider>
       </div>
     </div>
   );
