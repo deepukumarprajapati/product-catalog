@@ -1,0 +1,2 @@
+NLX installation guide
+Mount the switch on DIN rail and connect the terminal blocks.

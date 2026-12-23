@@ -62,7 +62,12 @@ export class ProductService {
     return sequences;
   }
 
-  async assertUniqueIdentifiers(tenantId: string, productId: string, identifiers: Record<string, { value: string; status: string }>) {
+  async assertUniqueIdentifiers(
+    tenantId: string,
+    categoryId: string,
+    productId: string,
+    identifiers: Record<string, { value: string; status: string }>,
+  ) {
     for (const [kind, result] of Object.entries(identifiers)) {
       if (!result.value || result.status !== "resolved") continue;
       const existing = await this.prisma.productIdentifier.findFirst({
@@ -71,10 +76,10 @@ export class ProductService {
           kind,
           normalizedValue: normalizeIdentifier(result.value),
           productId: { not: productId },
-          product: { status: { not: "archived" } },
+          product: { categoryId, status: { not: "archived" } },
         },
       });
-      if (existing) throw conflict(`Identifier ${result.value} is already used.`);
+      if (existing) throw conflict(`Identifier ${result.value} is already used in this category.`);
     }
   }
 
@@ -221,7 +226,7 @@ export class ProductService {
     });
     const sequences = await this.allocateSequences(family.tenantId, definition, {});
     const evaluated = evaluateProduct(definition, values, { audience: "internal", sequences });
-    await this.assertUniqueIdentifiers(family.tenantId, product.id, evaluated.identifiers);
+    await this.assertUniqueIdentifiers(family.tenantId, product.categoryId, product.id, evaluated.identifiers);
     const revision = await this.prisma.productRevision.create({
       data: {
         tenantId: family.tenantId,
@@ -395,6 +400,7 @@ export class ProductService {
         normalizedValue: normalized,
         product: { catalogId, status: principal.permissions.has("product.read_draft") ? { not: "archived" } : "published" },
       },
+      orderBy: [{ isPrimary: "desc" }, { product: { createdAt: "asc" } }],
     });
     if (found) {
       return this.getProduct(principal, found.productId);
@@ -404,6 +410,7 @@ export class ProductService {
     if (!catalog) throw notFound();
     const fallback = await this.prisma.productIdentifier.findFirst({
       where: { tenantId: catalog.tenantId, normalizedValue: normalized, product: { catalogId, status: "published" } },
+      orderBy: [{ isPrimary: "desc" }, { product: { createdAt: "asc" } }],
     });
     if (fallback) {
       return this.getProduct(principal, fallback.productId);
@@ -417,6 +424,7 @@ export class ProductService {
         status: "published",
         publishedRevisionId: { not: null },
       },
+      orderBy: { createdAt: "asc" },
       include: {
         family: true,
         catalog: { include: { tenant: true } },
@@ -573,7 +581,7 @@ export class ProductService {
     const sequences = await this.allocateSequences(product.tenantId, definition, previous.sequences ?? {});
     const evaluated = evaluateProduct(definition, values, { audience: "internal", sequences });
     if (evaluated.completion !== "invalid") {
-      await this.assertUniqueIdentifiers(product.tenantId, product.id, evaluated.identifiers);
+      await this.assertUniqueIdentifiers(product.tenantId, product.categoryId, product.id, evaluated.identifiers);
     }
     const computed = { ...evaluated, sequences };
     await this.prisma.productRevision.update({
@@ -646,7 +654,7 @@ export class ProductService {
     if (evaluated.completion === "invalid" || evaluated.completion === "incomplete") {
       throw invalid("Only complete valid drafts can be published.", evaluated.errors);
     }
-    await this.assertUniqueIdentifiers(product.tenantId, product.id, evaluated.identifiers);
+    await this.assertUniqueIdentifiers(product.tenantId, product.categoryId, product.id, evaluated.identifiers);
     const published = await this.prisma.productRevision.create({
       data: {
         tenantId: product.tenantId,

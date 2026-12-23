@@ -22,11 +22,24 @@ const emptySchema: SchemaDefinition = {
   schemaFormat: 1,
   familyKey: "new-family",
   title: "New family",
-  sections: [{ key: "main", label: "Details", fields: ["name", "description", "part_number"] }],
+  sections: [{ key: "main", label: "Details", fields: ["name", "prefix", "part_number", "description"] }],
   fields: [
     { key: "name", type: "text", label: "Name", required: true, flags: { listable: true, searchable: true } },
+    {
+      key: "prefix",
+      type: "text",
+      label: "Code prefix",
+      helpText: "Shared prefix used at the start of both Part no. and Variation code (e.g. ABV, BVHD).",
+      flags: { listable: true, searchable: true },
+    },
+    {
+      key: "part_number",
+      type: "text",
+      label: "Part no.",
+      helpText: "Unique product part number starting with the prefix (e.g. ABV-HDR-343-3454).",
+      flags: { listable: true, searchable: true },
+    },
     { key: "description", type: "textarea", label: "Description", flags: { searchable: true, comparable: true } },
-    { key: "part_number", type: "text", label: "Part number", flags: { listable: true, searchable: true } },
   ],
   rules: [],
   formulas: [],
@@ -34,9 +47,15 @@ const emptySchema: SchemaDefinition = {
     {
       kind: "commercial_name",
       mode: "template",
-      template: "{name}",
+      template: "{prefix}-{name}",
       primary: true,
-      explodeEnabled: false,
+      explodeEnabled: true,
+    },
+    {
+      kind: "order_code",
+      mode: "template",
+      template: "{prefix}-{name}",
+      explodeEnabled: true,
     },
     {
       kind: "part_number",
@@ -52,12 +71,13 @@ const emptySchema: SchemaDefinition = {
       label: "Product description",
       rows: [
         { label: "Type", path: "name" },
-        { label: "Part Number", path: "part_number" },
+        { label: "Prefix", path: "prefix" },
+        { label: "Part no.", path: "part_number" },
         { label: "Description", path: "description" },
       ],
     },
   ],
-  listColumns: ["name", "part_number"],
+  listColumns: ["name", "prefix", "part_number"],
 };
 
 const STATUS_COLORS: Record<string, string> = { published: "cyan", draft: "gold", archived: "default" };

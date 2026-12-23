@@ -49,8 +49,8 @@ const ACCESS_OPTIONS = [
 
 const IDENTIFIER_LABELS: Record<string, string> = {
   commercial_name: "Commercial name",
-  order_code: "Order code",
-  part_number: "Part number",
+  order_code: "Variation code",
+  part_number: "Part no.",
 };
 
 const EVALUATE_DEBOUNCE_MS = 250;
@@ -229,7 +229,27 @@ export default function ProductEditorPage() {
             {view === "preview" ? (
               <DetailView evaluation={evaluation} />
             ) : (
-              <DynamicForm fields={product.schema.fields} values={values} evaluation={evaluation} mode="admin" onChange={onChange} />
+              <>
+                <DynamicForm fields={product.schema.fields} values={values} evaluation={evaluation} mode="admin" onChange={onChange} />
+                <div style={{ marginTop: 16, padding: "12px 14px", borderRadius: 10, background: "#f7fbfd", border: "1px solid #d3dee6" }}>
+                  <Flex gap={16} wrap>
+                    {values.prefix ? (
+                      <div>
+                        <Text type="secondary" style={{ fontSize: 12, display: "block" }}>Prefix</Text>
+                        <Text strong className="mono">{String(values.prefix)}</Text>
+                      </div>
+                    ) : null}
+                    <div>
+                      <Text type="secondary" style={{ fontSize: 12, display: "block" }}>Part no.</Text>
+                      <Text strong className="mono">{evaluation?.identifiers?.part_number?.value || (values.part_number ? String(values.part_number) : "—")}</Text>
+                    </div>
+                    <div>
+                      <Text type="secondary" style={{ fontSize: 12, display: "block" }}>Variation code</Text>
+                      <Text strong className="mono">{evaluation?.identifiers?.order_code?.value || evaluation?.identifiers?.commercial_name?.value || "—"}</Text>
+                    </div>
+                  </Flex>
+                </div>
+              </>
             )}
           </Card>
         </Col>

@@ -7,7 +7,7 @@ import {
   normalizeValues,
 } from "@atlas/form-engine";
 import { validateSchema, type SchemaDefinition } from "@atlas/schema";
-import { explodeWithSchemes } from "@atlas/identity-engine";
+import { explodeWithSchemes, generateIdentifier } from "@atlas/identity-engine";
 
 const schema: SchemaDefinition = {
   schemaFormat: 1,
@@ -115,4 +115,40 @@ test("topology resolve: conflicting planned config returns mismatched alert", ()
   assert.equal(result.status, "mismatched");
   assert.equal(result.alert, true);
   assert.equal(result.mismatches.some((item) => item.path === "fe_ports"), true);
+});
+
+const prefixSchema: SchemaDefinition = {
+  schemaFormat: 1,
+  familyKey: "prefixed",
+  title: "Prefixed",
+  sections: [],
+  fields: [
+    { key: "prefix", type: "text", label: "Code prefix", required: true },
+    { key: "part_number", type: "text", label: "Part no." },
+    { key: "series", type: "select", label: "Series", options: [{ code: "HDR", label: "HDR - Heavy duty rail" }, { code: "CMP", label: "Compact" }] },
+  ],
+  identifierSchemes: [
+    { kind: "commercial_name", mode: "template", template: "{prefix}{series}-{part_number}", primary: true },
+    { kind: "part_number", mode: "template", template: "{part_number}" },
+  ],
+  rules: [],
+  formulas: [],
+  detailLayout: [],
+};
+
+test("template identifier explains each code segment", () => {
+  const result = generateIdentifier(prefixSchema.identifierSchemes![0], { prefix: "ABV", series: "HDR", part_number: "343" }, {}, prefixSchema);
+  assert.equal(result.status, "resolved");
+  assert.equal(result.value, "ABVHDR-343");
+  assert.deepEqual(result.parts, [
+    { key: "prefix", value: "ABV", meaning: "Code prefix: ABV" },
+    { key: "series", value: "HDR", meaning: "Series: Heavy duty rail" },
+    { key: "part_number", value: "343", meaning: "Part no.: 343" },
+  ]);
+});
+
+test("template identifier reports missing values as partial", () => {
+  const result = generateIdentifier(prefixSchema.identifierSchemes![0], { prefix: "ABV", series: "CMP" }, {}, prefixSchema);
+  assert.equal(result.status, "partial");
+  assert.deepEqual(result.missingPaths, ["part_number"]);
 });

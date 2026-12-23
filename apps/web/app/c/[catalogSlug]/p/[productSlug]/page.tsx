@@ -98,19 +98,19 @@ export default function ProductPage() {
   }
 
   const liveId = evaluation?.identifiers?.commercial_name?.value ?? product.primaryIdentifier ?? "";
-  const orderCode = evaluation?.identifiers?.order_code?.value;
-  const partNumber = evaluation?.identifiers?.part_number?.value;
+  const variationCode = evaluation?.identifiers?.order_code?.value || liveId;
+  const partNumber = evaluation?.identifiers?.part_number?.value || "";
 
   return (
     <>
       <div className="id-sticky-slot">
         <div className="id-sticky" aria-live="polite">
           <div>
-            <div className="id-sticky-label">Live product ID · updates from configuration</div>
-            <div className="id-sticky-value">{liveId || "Select options below to generate ID"}</div>
+            <div className="id-sticky-label">Live variation code · updates from configuration</div>
+            <div className="id-sticky-value">{liveId || "Select options below to generate variation code"}</div>
             <div className="id-sticky-sub">
-              {orderCode ? <span>Order code: {orderCode}</span> : null}
-              {partNumber ? <span>Part no: {partNumber}</span> : null}
+              <span>Part no: {partNumber || "Not assigned for this configuration"}</span>
+              {variationCode ? <span>Variation code: {variationCode}</span> : null}
             </div>
           </div>
           <div className="id-sticky-meta">
@@ -178,11 +178,20 @@ export default function ProductPage() {
             </div>
 
             <div className="identifier">{liveId}</div>
-            <div className="parts">
-              {parts.map((part) => (
-                <span key={part.key}>{part.value}: {part.meaning}</span>
-              ))}
-            </div>
+            {parts.length ? (
+              <div className="code-breakdown">
+                <div className="code-breakdown-title">Product code breakdown</div>
+                <div className="code-breakdown-grid">
+                  {parts.map((part, index) => (
+                    <div key={`${part.key}-${index}`} className="code-breakdown-item">
+                      <code className="code-token">{part.value}</code>
+                      <span className="code-arrow">→</span>
+                      <span className="code-meaning">{part.meaning}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div className="action-row">
               <button

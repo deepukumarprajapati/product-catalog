@@ -99,12 +99,24 @@ export function generateIdentifier(
     }
     if (scheme.mode === "template") {
       const missingPaths: string[] = [];
+      const parts: IdentifierPart[] = [];
       const value = (scheme.template ?? "").replace(/\{([a-z0-9_]+)\}/g, (_, key: string) => {
         const raw = values[key] ?? calculated[key];
-        if (raw == null || raw === "") missingPaths.push(key);
-        return raw == null ? "" : toDisplayString(raw);
+        if (raw == null || raw === "") {
+          missingPaths.push(key);
+          return "";
+        }
+        const rendered = toDisplayString(raw);
+        const field = definition?.fields.find((item) => item.key === key);
+        const option = field?.options?.find((item) => item.code === rendered);
+        let meaningText = option?.label ?? rendered;
+        const escapedCode = rendered.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        meaningText = meaningText.replace(new RegExp(`^${escapedCode}\\s*[-–:]\\s*`, "i"), "");
+        const meaning = field?.label ? `${field.label}: ${meaningText}` : meaningText;
+        parts.push({ key, value: rendered, meaning });
+        return rendered;
       });
-      return { kind: scheme.kind, status: missingPaths.length ? "partial" : "resolved", value, parts: [], missingPaths };
+      return { kind: scheme.kind, status: missingPaths.length ? "partial" : "resolved", value, parts, missingPaths };
     }
 
     const parts: IdentifierPart[] = [];

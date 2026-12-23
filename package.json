@@ -7,11 +7,13 @@
     "db:up": "docker compose up -d",
     "db:migrate": "pnpm --filter @atlas/api prisma:migrate",
     "db:seed": "pnpm --filter @atlas/api seed",
+    "db:export": "node scripts/db-snapshot.mjs export",
+    "db:import": "node scripts/db-snapshot.mjs import",
     "build:packages": "pnpm --filter @atlas/shared --filter @atlas/schema --filter @atlas/calc-engine --filter @atlas/form-engine --filter @atlas/identity-engine --filter @atlas/detail-projection build",
     "dev": "pnpm build:packages && pnpm --parallel --filter @atlas/api --filter @atlas/admin --filter @atlas/web dev",
     "build": "pnpm build:packages && pnpm --filter @atlas/api --filter @atlas/admin --filter @atlas/web build",
     "test": "pnpm build:packages && pnpm --filter @atlas/api test",
-    "setup": "pnpm db:up && pnpm install && pnpm build:packages && pnpm db:migrate && pnpm db:seed"
+    "setup": "pnpm db:up && pnpm install && pnpm build:packages && pnpm db:migrate && pnpm db:import"
   },
   "engines": {
     "node": ">=20"
